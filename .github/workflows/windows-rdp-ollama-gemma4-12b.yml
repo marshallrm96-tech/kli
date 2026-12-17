@@ -156,6 +156,11 @@ jobs:
 
       - name: 8. Pull Gemma4-12B abliterated (7.6 GB)
         timeout-minutes: 20
+        env:
+          # CLI must not inherit the server's 0.0.0.0 bind address: it
+          # cannot connect to it, concludes no server is running, and
+          # dies looking for the tray app ("could not locate ollama app").
+          OLLAMA_HOST: 127.0.0.1:11434
         run: |
           $exe = 'C:\ollama\ollama.exe'
           & $exe pull $env:MODEL
@@ -163,6 +168,8 @@ jobs:
 
       - name: 9. Create Hermes variant and smoke test
         timeout-minutes: 15
+        env:
+          OLLAMA_HOST: 127.0.0.1:11434
         run: |
           $exe = 'C:\ollama\ollama.exe'
           $ctx = '${{ inputs.num_ctx }}'
