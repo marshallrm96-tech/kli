@@ -140,11 +140,14 @@ jobs:
           Expand-Archive 'C:\ollama.zip' -DestinationPath 'C:\ollama' -Force
           $exe = 'C:\ollama\ollama.exe'
           if (-not (Test-Path $exe)) { Write-Error 'Ollama unzip failed'; exit 1 }
-          # Redirect output to files: a background server inheriting the
-          # step's stdout pipe makes GitHub Actions wait on it forever.
-          Start-Process $exe -ArgumentList 'serve' -WindowStyle Hidden `
-            -RedirectStandardOutput 'C:\ollama-serve.log' `
-            -RedirectStandardError 'C:\ollama-serve.err.log'
+          # Run serve as a scheduled task: a plain background process is
+          # killed when the step ends (runner job object), and one that
+          # inherits the step stdout pipe makes the step hang forever.
+          $cmd = 'set OLLAMA_HOST=0.0.0.0:11434&& set OLLAMA_KEEP_ALIVE=-1&& set OLLAMA_NUM_PARALLEL=1&& C:\ollama\ollama.exe serve >> C:\ollama-serve.log 2>&1'
+          $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c $cmd"
+          $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddYears(1)
+          Register-ScheduledTask -TaskName 'OllamaServe' -Action $action -Trigger $trigger -Force | Out-Null
+          Start-ScheduledTask -TaskName 'OllamaServe'
           $up = $false
           for ($i = 0; $i -lt 30; $i++) {
             try { Invoke-RestMethod 'http://localhost:11434/api/version' | Out-Null; $up = $true; break }
