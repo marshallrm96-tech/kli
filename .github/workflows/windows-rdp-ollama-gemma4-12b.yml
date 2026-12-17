@@ -138,7 +138,11 @@ jobs:
           $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
           for ($i = 0; $i -lt 24 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
           if (-not (Test-Path $exe)) { Write-Error 'Ollama install failed'; exit 1 }
-          Start-Process $exe -ArgumentList 'serve' -WindowStyle Hidden
+          # Redirect output to files: a background server inheriting the
+          # step's stdout pipe makes GitHub Actions wait on it forever.
+          Start-Process $exe -ArgumentList 'serve' -WindowStyle Hidden `
+            -RedirectStandardOutput 'C:\ollama-serve.log' `
+            -RedirectStandardError 'C:\ollama-serve.err.log'
           $up = $false
           for ($i = 0; $i -lt 30; $i++) {
             try { Invoke-RestMethod 'http://localhost:11434/api/version' | Out-Null; $up = $true; break }
