@@ -3,7 +3,9 @@
 # Built for Hermes Agent: Hermes hard-rejects models under 64K context,
 # and Gemma4-12B has 128K native context (Qwen3-14B caps at 40K).
 # The variant below defaults to num_ctx 64000 so Hermes accepts it.
-# Hermes config: custom provider, base_url http://<tailscale-ip>:11434/v1,
+# The runner always joins the tailnet as hostname gh-rdp-ollama, so
+# Hermes config never changes between runs: custom provider,
+# base_url http://gh-rdp-ollama.tail1e3445.ts.net:11434/v1,
 # model gemma4-12b-abliterated-ctx, any dummy API key.
 #
 # What it does, in order:
@@ -34,9 +36,9 @@ on:
   workflow_dispatch:
     inputs:
       hostname:
-        description: 'Tailscale hostname (empty = auto from run id)'
+        description: 'Tailscale hostname (fixed name keeps Hermes base_url static)'
         required: false
-        default: ''
+        default: 'gh-rdp-ollama'
       num_ctx:
         description: 'Context length (64000 = Hermes minimum, 131072 = native max, RAM permitting)'
         required: false
@@ -90,10 +92,23 @@ jobs:
         run: |
           $exe = 'C:\Program Files\Tailscale\tailscale.exe'
           $hn = '${{ inputs.hostname }}'
-          if (-not $hn) { $hn = "gh-rdp-ollama-${{ github.run_id }}" }
+          if (-not $hn) { $hn = 'gh-rdp-ollama' }
           $hn = $hn.ToLower()
           & $exe up --authkey="$env:TAILSCALE_AUTHKEY" --hostname="$hn"
           Start-Sleep -Seconds 10
+          # If a previous ephemeral node still holds the name, this node gets
+          # a -1 suffix and the static Hermes URL would miss it. Retry taking
+          # the exact name while the old node purges (usually a few minutes).
+          for ($i = 0; $i -lt 6; $i++) {
+            $self = (& $exe status --json | ConvertFrom-Json).Self
+            if ($self.HostName -eq $hn) { break }
+            Write-Host "Hostname is $($self.HostName), retrying for $hn..."
+            Start-Sleep -Seconds 30
+            & $exe set --hostname="$hn"
+            Start-Sleep -Seconds 5
+          }
+          $self = (& $exe status --json | ConvertFrom-Json).Self
+          Write-Host "Tailnet hostname: $($self.HostName)  DNS: $($self.DNSName)"
           $ip = (& $exe ip -4 | Select-Object -First 1).Trim()
           if (-not $ip) { Write-Error 'tailscale up gave no IPv4 — check the auth key (must be reusable, not expired/revoked)'; exit 1 }
           Write-Host '=============================================='
@@ -152,6 +167,21 @@ jobs:
           Write-Host "Smoke test (first load into RAM is slow)..."
           & $exe run $env:MODEL_CTX 'Reply with exactly one word: ready' --verbose
           & $exe ps
+
+      - name: 9b. Point Hermes on the PC at this runner
+        continue-on-error: true
+        env:
+          HERMES_PC_SSH_KEY: ${{ secrets.HERMES_PC_SSH_KEY }}
+        run: |
+          if (-not $env:HERMES_PC_SSH_KEY) { Write-Host 'No HERMES_PC_SSH_KEY secret, skipping Hermes config update.'; exit 0 }
+          $ip = (& 'C:\Program Files\Tailscale\tailscale.exe' ip -4 | Select-Object -First 1).Trim()
+          $keyFile = "$env:TEMP\hermes_pc_key"
+          Set-Content $keyFile $env:HERMES_PC_SSH_KEY -Encoding ascii -NoNewline
+          icacls $keyFile /inheritance:r /grant:r "$env:USERNAME`:(R)" | Out-Null
+          # The PC key is locked to a forced command that only rewrites
+          # Hermes base_url to the IP piped on stdin. No shell access.
+          $ip | ssh -i $keyFile -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 'Silver Apple@100.104.24.54'
+          Remove-Item $keyFile -Force -ErrorAction SilentlyContinue
 
       - name: 10. Connection summary
         run: |
