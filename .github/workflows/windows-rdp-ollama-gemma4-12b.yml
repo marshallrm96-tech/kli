@@ -132,12 +132,14 @@ jobs:
           key: ollama-gemma4-12b-abliterated-v1
 
       - name: 7. Install Ollama and start server
+        timeout-minutes: 10
         run: |
-          Invoke-WebRequest 'https://ollama.com/download/OllamaSetup.exe' -OutFile 'C:\OllamaSetup.exe'
-          Start-Process 'C:\OllamaSetup.exe' -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
-          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
-          for ($i = 0; $i -lt 24 -and -not (Test-Path $exe); $i++) { Start-Sleep -Seconds 5 }
-          if (-not (Test-Path $exe)) { Write-Error 'Ollama install failed'; exit 1 }
+          # Standalone zip, not OllamaSetup.exe: the installer spawns the
+          # tray app and the step hangs waiting on it (seen 2026-12-17).
+          Invoke-WebRequest 'https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip' -OutFile 'C:\ollama.zip'
+          Expand-Archive 'C:\ollama.zip' -DestinationPath 'C:\ollama' -Force
+          $exe = 'C:\ollama\ollama.exe'
+          if (-not (Test-Path $exe)) { Write-Error 'Ollama unzip failed'; exit 1 }
           # Redirect output to files: a background server inheriting the
           # step's stdout pipe makes GitHub Actions wait on it forever.
           Start-Process $exe -ArgumentList 'serve' -WindowStyle Hidden `
@@ -153,14 +155,16 @@ jobs:
           Write-Host 'Ollama server up.'
 
       - name: 8. Pull Gemma4-12B abliterated (7.6 GB)
+        timeout-minutes: 20
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+          $exe = 'C:\ollama\ollama.exe'
           & $exe pull $env:MODEL
           & $exe list
 
       - name: 9. Create Hermes variant and smoke test
+        timeout-minutes: 15
         run: |
-          $exe = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe"
+          $exe = 'C:\ollama\ollama.exe'
           $ctx = '${{ inputs.num_ctx }}'
           @"
           FROM $env:MODEL
